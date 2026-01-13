@@ -24,6 +24,7 @@ load(
     "VCS_TEST_ARGS",
     "VERILATOR_BUILD_ARGS",
 )
+load("//tests/cocotb:wfi_targets.bzl", "get_wfi_slot_targets")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -75,9 +76,17 @@ verilator_cocotb_model(
     verilog_source = "//hdl/chisel/src/coralnpu:RvvCoreMiniHighmemAxi.sv",
 )
 
+verilator_cocotb_model(
+    name = "rvv_core_mini_itcm512kb_dtcm512kb_axi_model",
+    trace = False,
+    cflags = VERILATOR_BUILD_ARGS,
+    hdl_toplevel = "RvvCoreMini_ITCM512KB_DTCM512KBAxi",
+    verilog_source = "//hdl/chisel/src/coralnpu:RvvCoreMini_ITCM512KB_DTCM512KBAxi.sv",
+)
+
 # BEGIN_TESTCASES_FOR_core_mini_axi_sim_cocotb
 CORE_MINI_AXI_SIM_TESTCASES = [
-    ("core_mini_axi_basic_write_read_memory", "medium"),
+    ("core_mini_axi_basic_write_read_memory", "large"),
     "core_mini_axi_run_wfi_in_all_slots",
     "core_mini_axi_slow_bready",
     ("core_mini_axi_write_read_memory_stress_test", "medium"),
@@ -89,7 +98,7 @@ CORE_MINI_AXI_SIM_TESTCASES = [
     "core_mini_axi_exceptions_test",
     "core_mini_axi_coralnpu_isa_test",
     ("core_mini_axi_rand_instr_test", "large"),
-    ("core_mini_axi_burst_types_test", "medium"),
+    ("core_mini_axi_burst_types_test", "large"),
     "core_mini_axi_float_csr_test",
     "unreachable_prefetch_fault",
     "core_mini_axi_frm_test",
@@ -106,7 +115,7 @@ RVV_CORE_MINI_AXI_SIM_TESTCASES = [
     "core_mini_axi_finish_txn_before_halt_test",
     ("core_mini_axi_riscv_tests", "medium"),
     ("core_mini_axi_riscv_dv", "medium"),
-    ("core_mini_axi_csr_test", "medium"),
+    ("core_mini_axi_csr_test", "large"),
     ("core_mini_axi_exceptions_test", "medium"),
     "core_mini_axi_coralnpu_isa_test",
     ("core_mini_axi_rand_instr_test", "large"),
@@ -164,7 +173,10 @@ template_rule(
         "vcs",
     ],
     vcs_build_args = VCS_BUILD_ARGS,
-    vcs_data = COCOTB_TEST_BINARY_TARGETS + [":coverage_exclude.cfg"],
+    vcs_data = COCOTB_TEST_BINARY_TARGETS + [
+        ":coverage_exclude.cfg",
+        ":xprop.cfg"
+    ],
     vcs_defines = VCS_DEFINES,
     vcs_test_args = VCS_TEST_ARGS,
 )
@@ -276,9 +288,17 @@ RVV_ARITHMETIC_TESTCASES = [
     "vnclipu_test",
     "vnsra_test",
     "vnsrl_test",
-    "binary_op_vx",
+    ("binary_op_vx", "large"),
 ]
 # END_TESTCASES_FOR_rvv_arithmetic_cocotb_test
+
+# BEGIN_TESTCASES_FOR_highmem_test
+HIGHMEM_TESTCASES = [
+    "core_mini_axi_run_wfi_in_all_slots_highmem",
+    "core_mini_rvv_matmul_test",
+    "core_mini_axi_basic_write_read_memory",
+]
+# END_TESTCASES_FOR_highmem_test
 
 cocotb_test_suite(
     name = "core_mini_axi_debug_cocotb",
@@ -313,7 +333,10 @@ cocotb_test_suite(
         ":math.elf",
         ":noop.elf",
         ":registers.elf",
-    ] + [":coverage_exclude.cfg"],
+    ] + [
+        ":coverage_exclude.cfg",
+        ":xprop.cfg"
+    ],
     vcs_defines = VCS_DEFINES,
     vcs_test_args = VCS_TEST_ARGS,
     vcs_verilog_sources = ["//hdl/chisel/src/coralnpu:core_mini_axi_debug_cc_library_verilog"],
@@ -345,7 +368,10 @@ cocotb_test_suite(
         "size": "medium",
     },
     vcs_build_args = VCS_BUILD_ARGS,
-    vcs_data = ["//tests/cocotb/rvv:rvv_assem_tests"] + [":coverage_exclude.cfg"],
+    vcs_data = ["//tests/cocotb/rvv:rvv_assem_tests"] + [
+        ":coverage_exclude.cfg",
+        ":xprop.cfg"
+    ],
     vcs_defines = VCS_DEFINES,
     vcs_test_args = VCS_TEST_ARGS,
     vcs_verilog_sources = ["//hdl/chisel/src/coralnpu:rvv_core_mini_axi_cc_library_verilog"],
@@ -360,33 +386,80 @@ coralnpu_v2_binary(
     semihosting = True,
 )
 
-coralnpu_v2_binary(
-    name = "wfi_slot_0",
-    srcs = [
-        "wfi_slot_0.c",
-    ],
+# Generate WFI targets for each slot (for elf generation)
+template_rule(
+    coralnpu_v2_binary,
+    get_wfi_slot_targets(),
 )
 
-coralnpu_v2_binary(
-    name = "wfi_slot_1",
-    srcs = [
-        "wfi_slot_1.c",
+
+cocotb_test_suite(
+    name = "rvv_highmem_tests",
+    simulators = [
+        "verilator",
     ],
+    testcases = HIGHMEM_TESTCASES,
+    testcases_vname = "HIGHMEM_TESTCASES",
+    tests_kwargs = {
+        "hdl_toplevel": "RvvCoreMiniHighmemAxi",
+        "waves": False,
+        "seed": "42",
+        "test_module": ["rvv_highmem_sim.py"],
+        "deps": [
+            "//coralnpu_test_utils:core_mini_axi_sim_interface",
+            "//coralnpu_test_utils:sim_test_fixture",
+            requirement("tqdm"),
+            "@bazel_tools//tools/python/runfiles",
+        ],
+        "data": [
+            ":wfi_slot_0_highmem.elf",
+            ":wfi_slot_1_highmem.elf",
+            ":wfi_slot_2_highmem.elf",
+            ":wfi_slot_3_highmem.elf",
+            "//tests/cocotb/rvv/ml_ops:rvv_matmul_assembly_highmem.elf",
+            "//tests/cocotb/rvv/ml_ops:rvv_matmul_highmem.elf",
+        ],
+        "size": "large",
+    },
+    verilator_model = ":rvv_core_mini_highmem_axi_model",
 )
 
-coralnpu_v2_binary(
-    name = "wfi_slot_2",
-    srcs = [
-        "wfi_slot_2.c",
+cocotb_test_suite(
+    name = "rvv_itcm512kb_dtcm512kb_tests",
+    simulators = [
+        "verilator",
     ],
+    testcases = [
+        "core_mini_axi_run_wfi_in_all_slots_itcm512kb_dtcm512kb",
+        "core_mini_rvv_matmul_test",
+        "core_mini_axi_basic_write_read_memory",
+    ],
+    testcases_vname = "ITCM512KB_DTCM512KB_TESTCASES",
+    tests_kwargs = {
+        "hdl_toplevel": "RvvCoreMini_ITCM512KB_DTCM512KBAxi",
+        "waves": False,
+        "seed": "42",
+        "test_module": ["rvv_itcm512kb_dtcm512kb_sim.py"],
+        "deps": [
+            "//coralnpu_test_utils:core_mini_axi_sim_interface",
+            "//coralnpu_test_utils:sim_test_fixture",
+            requirement("tqdm"),
+            "@bazel_tools//tools/python/runfiles",
+        ],
+        "data": [
+            ":wfi_slot_0_itcm512kb_dtcm512kb.elf",
+            ":wfi_slot_1_itcm512kb_dtcm512kb.elf",
+            ":wfi_slot_2_itcm512kb_dtcm512kb.elf",
+            ":wfi_slot_3_itcm512kb_dtcm512kb.elf",
+            "//tests/cocotb/rvv/ml_ops:rvv_matmul_assembly_itcm512kb_dtcm512kb.elf",
+            "//tests/cocotb/rvv/ml_ops:rvv_matmul_itcm512kb_dtcm512kb.elf",
+        ],
+        "size": "large",
+    },
+    verilator_model = ":rvv_core_mini_itcm512kb_dtcm512kb_axi_model",
 )
 
-coralnpu_v2_binary(
-    name = "wfi_slot_3",
-    srcs = [
-        "wfi_slot_3.c",
-    ],
-)
+
 
 coralnpu_v2_binary(
     name = "finish_txn_before_halt",
@@ -488,7 +561,10 @@ cocotb_test_suite(
         "size": "enormous",
     },
     vcs_build_args = VCS_BUILD_ARGS,
-    vcs_data = ["//tests/cocotb/rvv/load_store:rvv_load_store_tests"] + [":coverage_exclude.cfg"],
+    vcs_data = ["//tests/cocotb/rvv/load_store:rvv_load_store_tests"] + [
+        ":coverage_exclude.cfg",
+        ":xprop.cfg"
+    ],
     vcs_defines = VCS_DEFINES,
     vcs_test_args = VCS_TEST_ARGS,
     vcs_verilog_sources = ["//hdl/chisel/src/coralnpu:rvv_core_mini_axi_cc_library_verilog"],
@@ -518,7 +594,10 @@ cocotb_test_suite(
         "size": "large",
     },
     vcs_build_args = VCS_BUILD_ARGS,
-    vcs_data = ["//tests/cocotb/rvv/arithmetics:rvv_arith_tests"] + [":coverage_exclude.cfg"],
+    vcs_data = ["//tests/cocotb/rvv/arithmetics:rvv_arith_tests"] + [
+        ":coverage_exclude.cfg",
+        ":xprop.cfg"
+    ],
     vcs_defines = VCS_DEFINES,
     vcs_test_args = VCS_TEST_ARGS,
     vcs_verilog_sources = ["//hdl/chisel/src/coralnpu:rvv_core_mini_axi_cc_library_verilog"],
@@ -560,7 +639,10 @@ cocotb_test_suite(
         "size": "medium",
     },
     vcs_build_args = VCS_BUILD_ARGS,
-    vcs_data = ["//tests/cocotb/rvv/ml_ops:rvv_mlop_tests"] + [":coverage_exclude.cfg"],
+    vcs_data = ["//tests/cocotb/rvv/ml_ops:rvv_mlop_tests"] + [
+        ":coverage_exclude.cfg",
+        ":xprop.cfg"
+    ],
     vcs_defines = VCS_DEFINES,
     vcs_test_args = VCS_TEST_ARGS,
     vcs_verilog_sources = ["//hdl/chisel/src/coralnpu:rvv_core_mini_axi_cc_library_verilog"],
